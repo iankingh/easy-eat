@@ -1,11 +1,11 @@
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 COPY easy-eat-front/package*.json easy-eat-front/
 RUN npm --prefix easy-eat-front ci
 COPY . .
 RUN npm run build
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8787 LOCAL_DB_PATH=/data/lunch.sqlite
 WORKDIR /app
 COPY --from=build --chown=node:node /app/dist ./dist
