@@ -28,7 +28,7 @@ GitHub 與 Sites 連接的是同一份程式碼，並各自保留 Git 歷史。�
 
 ## 安裝、建置與本機預覽
 
-使用 Node.js 24.22.1 以上（前端工具鏈固定於 Node 24）。
+使用 Node.js 26（專案 `.nvmrc` 固定為 `26`）。
 
 ```sh
 npm --prefix easy-eat-front ci
