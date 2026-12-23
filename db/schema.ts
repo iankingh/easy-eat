@@ -15,7 +15,10 @@ export const orderRounds = sqliteTable("order_rounds", {
   closesAt: text("closes_at").notNull(),
   status: text("status", { enum: ["open", "closed"] }).notNull().default("open"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
-});
+}, (table) => [
+  index("idx_order_rounds_status_date_closes").on(table.status, table.orderDate, table.closesAt),
+  index("idx_order_rounds_order_date_id").on(table.orderDate, table.id),
+]);
 
 export const menuItems = sqliteTable("menu_items", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -49,7 +52,10 @@ export const orders = sqliteTable("orders", {
   note: text("note").notNull().default(""),
   status: text("status", { enum: ["new", "received"] }).notNull().default("new"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [index("idx_orders_round_id").on(table.roundId)]);
+}, (table) => [
+  index("idx_orders_round_id").on(table.roundId),
+  index("idx_orders_round_id_account").on(table.roundId, table.account),
+]);
 
 export const orderItems = sqliteTable("order_items", {
   id: integer("id").primaryKey({ autoIncrement: true }),

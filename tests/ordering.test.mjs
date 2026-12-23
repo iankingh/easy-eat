@@ -505,3 +505,134 @@ test("content sync imports independent Site history and preserves concurrent cha
     /不同修改/,
   );
 });
+test("POST rejects non-JSON Content-Type (415), oversized bodies (413), and malformed or non-object JSON (400)", async (t) => {
+  const f = await setup(t);
+  const env = { DB: f.DB, LUNCH_ADMIN_CODE: "test-admin" };
+
+  const wrongType = await worker.fetch(
+    new Request("http://test/api/ordering", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ action: "admin-check" }),
+    }),
+    env,
+    {},
+  );
+  assert.equal(wrongType.status, 415);
+  assert.equal(wrongType.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(wrongType.headers.get("referrer-policy"), "same-origin");
+
+  const missingType = await worker.fetch(
+    new Request("http://test/api/ordering", {
+      method: "POST",
+      body: JSON.stringify({ action: "admin-check" }),
+    }),
+    env,
+    {},
+  );
+  assert.equal(missingType.status, 415);
+
+  const oversized = await worker.fetch(
+    new Request("http://test/api/ordering", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "place-order", pad: "a".repeat(70000) }),
+    }),
+    env,
+    {},
+  );
+  assert.equal(oversized.status, 413);
+
+  const malformed = await worker.fetch(
+    new Request("http://test/api/ordering", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: "{bad json",
+    }),
+    env,
+    {},
+  );
+  assert.equal(malformed.status, 400);
+
+  const nonObject = await worker.fetch(
+    new Request("http://test/api/ordering", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([1, 2, 3]),
+    }),
+    env,
+    {},
+  );
+  assert.equal(nonObject.status, 400);
+});
+test("GET returns 400 for invalid roundId, 404 for missing roundId, and sets security headers", async (t) => {
+  const f = await setup(t);
+  const bad = await f.fetch("?roundId=abc");
+  assert.equal(bad.status, 400);
+  assert.equal(bad.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(bad.headers.get("referrer-policy"), "same-origin");
+
+  const zero = await f.fetch("?roundId=0");
+  assert.equal(zero.status, 400);
+
+  const missing = await f.fetch("?roundId=999999");
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(missing.headers.get("referrer-policy"), "same-origin");
+});
+test("toggle-order validates orderId (400/404) and toggle actions support explicit desired state", async (t) => {
+  const f = await setup(t);
+  await f.post({ action: "toggle-order" }, true, 400);
+  await f.post({ action: "toggle-order", orderId: "   " }, true, 400);
+  await f.post({ action: "toggle-order", orderId: "missing-order-id" }, true, 404);
+
+  // Explicit state on toggle-menu-item (idempotent)
+  await f.post({
+    action: "toggle-menu-item",
+    roundId: f.roundId,
+    menuItemId: f.menuItemId,
+    available: false,
+  });
+  await f.post({
+    action: "toggle-menu-item",
+    roundId: f.roundId,
+    menuItemId: f.menuItemId,
+    available: false,
+  });
+  let snap = await (await f.fetch(`?roundId=${f.roundId}`)).json();
+  assert.equal(snap.menu[0].available, 0);
+  await f.post({
+    action: "toggle-menu-item",
+    roundId: f.roundId,
+    menuItemId: f.menuItemId,
+    available: true,
+  });
+  snap = await (await f.fetch(`?roundId=${f.roundId}`)).json();
+  assert.equal(snap.menu[0].available, 1);
+
+  // Explicit state on toggle-round (idempotent)
+  await f.post({ action: "toggle-round", roundId: f.roundId, status: "open" });
+  await f.post({ action: "toggle-round", roundId: f.roundId, status: "open" });
+  snap = await (await f.fetch(`?roundId=${f.roundId}`)).json();
+  assert.equal(snap.round.status, "open");
+
+  const { orderId } = await f.post(
+    {
+      action: "place-order",
+      roundId: f.roundId,
+      requestId: crypto.randomUUID(),
+      name: "測試",
+      account: "explicit-toggle",
+      items: [{ menuItemId: f.menuItemId, quantity: 1 }],
+    },
+    false,
+  );
+  await f.post({ action: "toggle-order", orderId, status: "received" });
+  await f.post({ action: "toggle-order", orderId, status: "received" });
+  snap = await (await f.fetch(`?roundId=${f.roundId}`, undefined, true)).json();
+  assert.equal(snap.orders[0].status, "received");
+  await f.post({ action: "toggle-order", orderId, status: "new" });
+  snap = await (await f.fetch(`?roundId=${f.roundId}`, undefined, true)).json();
+  assert.equal(snap.orders[0].status, "new");
+});
+
