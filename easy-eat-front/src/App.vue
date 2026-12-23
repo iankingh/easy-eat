@@ -103,17 +103,22 @@ const kitchenText = computed(() => {
       ),
   ].join('\n')
 })
+function formatClock(value: string) {
+  const parsed = new Date(value)
+  if (!Number.isFinite(parsed.getTime())) return '10:30'
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Taipei',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(parsed)
+}
 function newRoundDefaults() {
   const next = new Date(Date.now() + 3600000)
   return {
     title: '',
     orderDate: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(next),
-    deadline: new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Taipei',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(next),
+    deadline: formatClock(next.toISOString()),
   }
 }
 function feedback(value: string) {
@@ -134,15 +139,18 @@ function restoreLocation() {
   const query = new URLSearchParams(location.search),
     view = query.get('view'),
     nextTab =
-      view === 'admin' ? 'admin' : view === 'list' ? 'list' : query.has('round') ? 'order' : 'home'
+      view === 'admin' ? 'admin' : view === 'list' ? 'list' : query.has('round') ? 'order' : 'home',
+    rawRound = query.get('round') || '',
+    parsedRound = rawRound ? Number(rawRound) : NaN,
+    nextRoundId = Number.isInteger(parsedRound) && parsedRound >= 1 ? String(parsedRound) : rawRound
   // Invalidate cached data and in-flight loads when the requested page changes.
-  if (tab.value !== nextTab || roundId.value !== (query.get('round') || '')) {
+  if (tab.value !== nextTab || roundId.value !== nextRoundId) {
     ++loadVersion
     data.value = null
     receipt.value = null
   }
   tab.value = nextTab
-  roundId.value = query.get('round') || ''
+  roundId.value = nextRoundId
   section.value = query.get('manage') === 'restaurants' ? 'restaurants' : 'orders'
   restaurantId.value = query.get('restaurant') || ''
   quantities.value = {}
@@ -150,6 +158,7 @@ function restoreLocation() {
   mode.value = 'new'
   duplicate.value = false
   message.value = ''
+  refreshWarning.value = ''
 }
 function navigate(view: View, id = '', manage: 'orders' | 'restaurants' = 'orders', store = '') {
   const url = new URL(location.href)
@@ -193,7 +202,7 @@ async function refresh(quiet = false, resetSettings = false) {
       data.value = snapshot
       if (changed || resetSettings) {
         groupTitle.value = snapshot.round.title
-        deadline.value = snapshot.round.closesAt.slice(11, 16)
+        deadline.value = formatClock(snapshot.round.closesAt)
       }
       if (changed || !receipt.value) {
         receipt.value = null
@@ -230,7 +239,8 @@ watch([tab, roundId], ([view, id], _, onCleanup) => {
     onCleanup(
       registerOrderingTools(id, async (saved) => {
         saveReceipt(saved)
-        if (tab.value !== 'order' || roundId.value !== String(saved.roundId)) return
+        if (tab.value !== 'order' || (roundId.value && Number(roundId.value) !== saved.roundId))
+          return
         try {
           await refresh()
           feedback('訂單已送出，可以在此瀏覽器修改上一筆訂單。')
@@ -243,17 +253,19 @@ watch([tab, roundId], ([view, id], _, onCleanup) => {
 watch([tab, roundId, adminReady, section], () => {
   void refresh(false, true).catch(() => {})
 })
-async function run(body: Record<string, unknown>, success: string) {
+async function run(body: Record<string, unknown>, success: string, shouldRefresh = true) {
   if (busy.value) return null
   busy.value = true
   message.value = ''
   try {
     const result = await api<{ roundId?: number }>('', body, adminCode.value)
-    try {
-      await refresh(false, true)
-    } catch {
-      feedback(`${success} 最新資料未能載入，請重新整理確認，請勿重複操作。`)
-      return result
+    if (shouldRefresh) {
+      try {
+        await refresh(false, true)
+      } catch {
+        feedback(`${success} 最新資料未能載入，請重新整理確認，請勿重複操作。`)
+        return result
+      }
     }
     feedback(success)
     return result
@@ -282,16 +294,25 @@ async function createRound() {
   const result = await run(
     { action: 'create-round', ...newRound.value },
     '新團已建立，會直接使用這家店的共用菜單。',
+    false,
   )
   if (result?.roundId) {
-    navigate('admin', String(result.roundId))
+    const nextId = String(result.roundId)
+    const sameRound = roundId.value === nextId
+    navigate('admin', nextId)
+    if (sameRound) void refresh(false, true).catch(() => {})
     if (createDetails.value) createDetails.value.open = false
     newRound.value = newRoundDefaults()
     feedback('新團已建立，確認截止時間後即可開放點餐。')
   }
 }
 async function submitOrder() {
-  if (busy.value || loading.value || !data.value || String(data.value.round.id) !== roundId.value)
+  if (
+    busy.value ||
+    loading.value ||
+    !data.value ||
+    (roundId.value && Number(roundId.value) !== data.value.round.id)
+  )
     return
   if (!orderOpen.value) {
     showError('這團目前關閉中或已截止。')
@@ -351,7 +372,8 @@ async function submitOrder() {
   }
 }
 function saveReceipt(saved: Receipt) {
-  if (tab.value === 'order' && roundId.value === String(saved.roundId)) receipt.value = saved
+  if (tab.value === 'order' && (!roundId.value || Number(roundId.value) === saved.roundId))
+    receipt.value = saved
   try {
     localStorage.setItem(`lunch-receipt-${saved.roundId}`, JSON.stringify(saved))
   } catch {
@@ -404,7 +426,7 @@ function appendMode() {
 function resetSettings() {
   if (data.value) {
     groupTitle.value = data.value.round.title
-    deadline.value = data.value.round.closesAt.slice(11, 16)
+    deadline.value = formatClock(data.value.round.closesAt)
   }
 }
 function printOrders() {
@@ -415,7 +437,6 @@ function visibilityRefresh() {
 }
 onMounted(() => {
   restoreLocation()
-  void refresh(false, true).catch(() => {})
   window.addEventListener('popstate', restoreLocation)
   document.addEventListener('visibilitychange', visibilityRefresh)
   timer = setInterval(() => {
@@ -603,8 +624,11 @@ onUnmounted(() => {
               <div>
                 <strong>{{ item.name }}</strong>
                 <p class="muted">{{ item.description }}</p>
-                <span class="price">{{ money(item.price) }}</span
-                ><span v-if="!item.available" class="status">售完</span>
+                <span class="price">{{ money(item.price) }}</span><span
+                  v-if="!item.available"
+                  class="status"
+                  >售完</span
+                >
               </div>
               <label class="quantity"
                 >數量<input
@@ -734,7 +758,15 @@ onUnmounted(() => {
                 </button>
               </div>
             </div>
-            <p class="notice">{{ openingIssue || '準備完成，儲存截止時間後即可開放同事點餐。' }}</p>
+            <p class="notice">
+              {{
+                data.round.status === 'open'
+                  ? orderOpen
+                    ? '目前開放同事點餐中，可複製連結分享給同事。'
+                    : '這團截止時間已到，請調整截止時間或關閉點餐。'
+                  : openingIssue || '準備完成，儲存截止時間後即可開放同事點餐。'
+              }}
+            </p>
             <h3>設定店家與截止時間</h3>
             <div class="actions quick-stores">
               <button
@@ -744,8 +776,7 @@ onUnmounted(() => {
                 :disabled="busy || data.orderCount > 0"
                 @click="groupTitle = store.name"
               >
-                {{ store.name }}</button
-              ><button
+                {{ store.name }}</button><button
                 :disabled="busy || data.orderCount > 0 || !data.restaurants.length"
                 @click="
                   groupTitle =
@@ -833,8 +864,7 @@ onUnmounted(() => {
                 <p v-if="order.note" class="muted">{{ order.note }}</p>
               </div>
               <div class="actions">
-                <strong>{{ money(order.total) }}</strong
-                ><button
+                <strong>{{ money(order.total) }}</strong><button
                   :disabled="busy"
                   class="status"
                   :class="{ open: order.status === 'received' }"

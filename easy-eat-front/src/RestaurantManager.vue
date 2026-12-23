@@ -46,18 +46,22 @@ async function save(body: Record<string, unknown>, message: string) {
   emit('busy', true)
   try {
     const result = await api<{ restaurantId?: number }>('', body, props.adminCode)
-    if (result.restaurantId) {
+    const nextId = result.restaurantId ? String(result.restaurantId) : ''
+    const changedSelection = Boolean(nextId && nextId !== props.restaurantId)
+    if (nextId) {
       name.value = ''
-      emit('select', String(result.restaurantId))
+      emit('select', nextId)
     }
     meal.value = empty()
     editing.value = null
     removing.value = null
-    try {
-      await load(String(result.restaurantId || catalog.value?.restaurant?.id || ''))
-    } catch {
-      emit('success', `${message} 最新菜單未能載入，請重新載入確認，請勿重複新增。`)
-      return
+    if (!changedSelection) {
+      try {
+        await load(String(result.restaurantId || catalog.value?.restaurant?.id || ''))
+      } catch {
+        emit('success', `${message} 最新菜單未能載入，請重新載入確認，請勿重複新增。`)
+        return
+      }
     }
     emit('success', message)
   } catch (error) {
@@ -88,8 +92,7 @@ function edit(item: Omit<MenuItem, 'available'>) {
           :disabled="busy"
           @click="emit('select', String(store.id))"
         >
-          <strong>{{ store.name }}</strong
-          ><span>{{ store.menuCount }} 項餐點</span>
+          <strong>{{ store.name }}</strong><span>{{ store.menuCount }} 項餐點</span>
         </button>
         <p v-if="!loading && !catalog?.restaurants.length" class="muted">
           還沒有餐廳，請先在下方新增。

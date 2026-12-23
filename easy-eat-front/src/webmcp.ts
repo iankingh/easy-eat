@@ -65,11 +65,18 @@ export function registerOrderingTools(
         const snapshot = await api<Snapshot>(query)
         const payload = input as Pick<Receipt, 'name' | 'account' | 'items'> & { note?: string }
         if (controller.signal.aborted) throw new Error('點餐頁面已切換，請重新讀取菜單後再送出。')
+        const items = payload.items.map((item) => ({
+          menuItemId: item.menuItemId,
+          quantity: item.quantity,
+        }))
         const result = await api<{ orderId: string }>('', {
-          ...payload,
           action: 'place-order',
           roundId: snapshot.round.id,
           requestId: crypto.randomUUID(),
+          name: payload.name,
+          account: payload.account,
+          note: payload.note ?? '',
+          items,
         })
         await submitted({
           orderId: result.orderId,
@@ -77,7 +84,7 @@ export function registerOrderingTools(
           name: payload.name.trim(),
           account: payload.account.trim(),
           note: payload.note?.trim() || '',
-          items: payload.items.map((item) => ({ ...item })),
+          items,
         })
         return { status: 'submitted', message: '午餐訂單已送出。' }
       },
