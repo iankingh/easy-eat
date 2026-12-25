@@ -29,6 +29,7 @@ GitHub 與 Sites 連接的是同一份程式碼，並各自保留 Git 歷史。�
 ## 安裝、建置與本機預覽
 
 使用 Node.js 26（專案 `.nvmrc` 固定為 `26`）。
+全新 checkout 可直接執行 `npm run verify` 安裝前端鎖定依賴、建置並執行本機測試。
 
 ```sh
 npm --prefix easy-eat-front ci
